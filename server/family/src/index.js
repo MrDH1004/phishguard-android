@@ -21,6 +21,8 @@ const APPROVAL_TTL_MS = 30 * 60 * 1000; // 부모가 PIN을 넣은 뒤 자녀가
 const SILENT_AFTER_MS = 24 * HOUR;
 const ALARM_EVERY_MS = HOUR;
 const MAX_EVENTS = 200;
+// 문자는 따로 최근 이만큼만 (문자가 많이 와도 위험 앱 알림·결정 요청이 밀려 지워지지 않게)
+const MAX_SMS_EVENTS = 50;
 const MAX_BODY = 32 * 1024;
 const UNINSTALL_DEDUPE_MS = 60 * 1000;
 
@@ -58,6 +60,16 @@ function safeEqual(a, b) {
 }
 
 /** 제어 문자와 양방향(RTL) 제어 문자를 지워 알림 문구가 조작돼 보이지 않게 한다 */
+// 문자 본문: 줄바꿈은 살리고 나머지 제어 문자·방향 바꾸기 문자만 지운다
+function cleanBody(v, max) {
+  if (typeof v !== "string") return "";
+  return v
+    .replace(/\r\n?/g, "\n")
+    .replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, " ")
+    .trim()
+    .slice(0, max);
+}
+
 function cleanText(v, max) {
   if (typeof v !== "string") return "";
   return v
@@ -364,8 +376,20 @@ export class Family extends DurableObject {
   async addEvent(type, data) {
     const seq = ((await this.ctx.storage.get("seq")) || 0) + 1;
     const ev = { id: seq, ts: Date.now(), type, data: data || {} };
-    await this.ctx.storage.put({ seq, [evKey(seq)]: ev });
-    if (seq > MAX_EVENTS) await this.ctx.storage.delete(evKey(seq - MAX_EVENTS));
+    // 문자와 나머지 사건은 따로 개수를 센다. (ring 도입 전 사건은 최대 200개로 남았다가 연결을 끊을 때 지워진다)
+    const ringKey = type === "sms" ? "ring:sms" : "ring:other";
+    const max = type === "sms" ? MAX_SMS_EVENTS : MAX_EVENTS;
+    const ring = (await this.ctx.storage.get(ringKey)) || [];
+    ring.push(seq);
+    const drop = ring.length > max ? ring.splice(0, ring.length - max) : [];
+    await this.ctx.storage.put({ seq, [evKey(seq)]: ev, [ringKey]: ring });
+    for (const old of drop) {
+      if (type === "sms") {
+        const o = await this.ctx.storage.get(evKey(old));
+        if (o && o.data && o.data.id) await this.ctx.storage.delete(`smsreq:${o.data.id}`);
+      }
+      await this.ctx.storage.delete(evKey(old));
+    }
     this.send("child", { kind: "event", event: ev });
     return ev;
   }
@@ -551,6 +575,8 @@ export class Family extends DurableObject {
         // unlink=true: 기기 소유자 모드인 부모 폰의 '연결 끊기' 요청 (자녀가 승인하면 자녀 쪽에서 끊음)
         owner_release_request: (d) => ({ unlink: !!(d && d.unlink === true) }),
         // v1.3.2+: 부모 폰에서 다른 VPN 앱이 차단 VPN 자리를 가져감
+        // v1.3.3+: 부모 폰이 받은 문자 (부모 폰에서 문자 권한을 허용했을 때만 옴)
+        sms: sanitizeSms,
         vpn_revoked: (d) => ({
           time: Number.isFinite(d && d.time) ? d.time : Date.now(),
           mode: cleanText(d && d.mode, 20),
@@ -561,6 +587,11 @@ export class Family extends DurableObject {
       // 같은 결정 요청은 한 번만 (부모 폰이 응답을 못 받고 다시 보낸 경우)
       if (type === "decision" && data.requestId) {
         const prev = await this.ctx.storage.get(`decreq:${data.requestId}`);
+        if (prev) return json({ ok: true, id: prev, duplicate: true });
+      }
+      // 같은 문자는 한 번만 (응답을 못 받아 다시 보낸 경우)
+      if (type === "sms" && data.id) {
+        const prev = await this.ctx.storage.get(`smsreq:${data.id}`);
         if (prev) return json({ ok: true, id: prev, duplicate: true });
       }
       const wasSilent = m.silentNotified;
@@ -581,6 +612,7 @@ export class Family extends DurableObject {
       }
       const ev = await this.addEvent(type, data);
       if (type === "decision" && data.requestId) await this.ctx.storage.put(`decreq:${data.requestId}`, ev.id);
+      if (type === "sms" && data.id) await this.ctx.storage.put(`smsreq:${data.id}`, ev.id);
       return json({ ok: true, id: ev.id });
     }
 
@@ -734,6 +766,19 @@ function sanitizeCommandResult(d) {
   };
 }
 
+function sanitizeSms(d) {
+  const o = d && typeof d === "object" ? d : {};
+  const reasons = Array.isArray(o.reasons) ? o.reasons.slice(0, 5).map((r) => cleanText(r, 60)).filter(Boolean) : [];
+  return {
+    id: cleanText(o.id, 40),
+    from: cleanText(o.from, 40),
+    body: cleanBody(o.body, 1000),
+    ts: Number.isFinite(o.ts) ? o.ts : Date.now(),
+    suspicious: o.suspicious === true,
+    reasons,
+  };
+}
+
 function sanitizeHeartbeat(d) {
   const o = d && typeof d === "object" ? d : {};
   const n = (v) => (Number.isFinite(v) ? Math.max(0, Math.min(9999, Math.round(v))) : 0);
@@ -743,5 +788,6 @@ function sanitizeHeartbeat(d) {
     appVersion: cleanText(o.appVersion, 20),
     guardOn: o.guardOn !== false,
     ownerMode: o.ownerMode === true,
+    smsOn: o.smsOn === true,
   };
 }

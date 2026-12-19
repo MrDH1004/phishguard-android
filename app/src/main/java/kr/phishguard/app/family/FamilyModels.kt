@@ -119,6 +119,8 @@ data class FamilyEvent(
         const val TYPE_OWNER_RELEASE_REQUEST = "owner_release_request"
         /** 부모 폰 → 자녀: 다른 VPN 앱이 차단 VPN을 끔 (data: time, mode) */
         const val TYPE_VPN_REVOKED = "vpn_revoked"
+        /** 부모 폰 → 자녀: 부모 폰이 받은 문자 (data: id, from, body, ts, suspicious, reasons) */
+        const val TYPE_SMS = "sms"
 
         fun fromJson(o: JSONObject): FamilyEvent = FamilyEvent(
             id = o.optLong("id"),
@@ -255,6 +257,15 @@ object FamilyPolicy {
      */
     fun parentUnlink(owner: Boolean, paired: Boolean): ParentUnlink =
         if (owner && paired) ParentUnlink.ASK_CHILD else ParentUnlink.NOW
+
+    /**
+     * 자녀 폰에 보관할 사건 고르기: 문자는 따로 최근 [smsMax]개만, 나머지는 최근 [otherMax]개.
+     * 문자가 많이 와도 의심 앱 목록(snapshot·alert)이나 결정 요청이 밀려나지 않게 한다.
+     */
+    fun capEvents(events: List<FamilyEvent>, otherMax: Int, smsMax: Int): List<FamilyEvent> {
+        val (sms, other) = events.sortedBy { it.id }.partition { it.type == FamilyEvent.TYPE_SMS }
+        return (other.takeLast(otherMax) + sms.takeLast(smsMax)).sortedBy { it.id }
+    }
 
     /** 자녀 폰 화면용: 하루 안에 다른 VPN이 차단 VPN을 끈 마지막 시각 (없으면 null) */
     fun recentVpnRevoke(events: List<FamilyEvent>, now: Long): Long? =

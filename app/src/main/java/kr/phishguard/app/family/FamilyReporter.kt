@@ -54,6 +54,7 @@ object FamilyReporter {
      */
     fun sync(context: Context, apps: List<AppInfo> = ScanRepository.apps.value) {
         synchronized(sendLock) { syncLocked(context, apps) }
+        flushSms(context)
     }
 
     private fun syncLocked(context: Context, apps: List<AppInfo>) {
@@ -82,6 +83,8 @@ object FamilyReporter {
                 .put("guardOn", ParentGuardService.running)
                 // 기기 소유자 모드면 자녀 화면에 정지·해제 버튼을 보인다
                 .put("ownerMode", OwnerMode.isOwner(context))
+                // 문자 전달 권한이 켜져 있는지 (사기범이 권한을 끄면 자녀 화면에 경고)
+                .put("smsOn", SmsRelay.enabled(context))
             // 실시간 연결이 살아 있으면 서버가 ping 시각으로 생존을 안다 → 내용이 바뀌었을 때만 보낸다 (최대 12시간에 한 번은 보냄)
             val now = System.currentTimeMillis()
             val signature = hb.toString()
@@ -212,6 +215,27 @@ object FamilyReporter {
                     Log.w(TAG, "VPN 해제 알림 전송 실패", ex)
                 }
             }
+        }
+    }
+
+    /** 부모 폰: 대기 중인 받은 문자를 자녀에게 보낸다. 실패하면 대기열에 남아 다음 동기화에서 다시 보낸다 */
+    fun flushSms(context: Context) {
+        val token = parentToken(context) ?: return
+        try {
+            SmsRelay.flush(context) { item ->
+                try {
+                    FamilyApi.post(token, FamilyEvent.TYPE_SMS, item)
+                } catch (e: FamilyApiException) {
+                    // 서버가 이 문자를 받지 않음(예: 문자 기능 전 서버 400) → 다시 보내도 같으므로 버리고 다음으로
+                    if (e.unlinked || e.status !in 400..499 || e.status == 408 || e.status == 429) throw e
+                    Log.w(TAG, "문자 거부됨 ${e.status} ${e.code} — 버림")
+                }
+            }
+        } catch (e: FamilyApiException) {
+            // 연결 끊김만 처리. 문자 전송 실패는 부모 화면에 오류로 띄우지 않는다
+            if (e.unlinked) handleError(context, e) else Log.w(TAG, "문자 전달 실패 ${e.status} (다음에 다시)", e)
+        } catch (e: IOException) {
+            Log.w(TAG, "문자 전달 실패 (다음에 다시 시도)", e)
         }
     }
 

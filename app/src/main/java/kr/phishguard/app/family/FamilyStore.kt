@@ -27,9 +27,11 @@ data class FamilyState(
     val parentGuardOn: Boolean = true,
     /** 자녀: 부모 폰이 기기 소유자 모드인지 (마지막 신호 기준). 켜져 있으면 정지·해제 버튼을 보인다 */
     val parentOwnerMode: Boolean = false,
+    /** 자녀: 부모 폰의 문자 전달 권한이 켜져 있는지 (마지막 신호 기준) */
+    val parentSmsOn: Boolean = false,
     /** 자녀: 실시간 연결 상태 */
     val live: Boolean = false,
-    /** 자녀: 받은 사건 (최신 100개) */
+    /** 자녀: 받은 사건 (문자 외 최신 100개 + 문자 최신 50개) */
     val events: List<FamilyEvent> = emptyList(),
     /** 부모: 마지막으로 서버에 보낸 시각 */
     val lastSentAt: Long = 0,
@@ -46,6 +48,7 @@ object FamilyStore {
     private const val PREF = "family"
     private const val PREF_PENDING = "family_pending"
     private const val MAX_EVENTS = 100
+    private const val MAX_SMS_EVENTS = 50
 
     private val lock = Any()
     private var generation = 0
@@ -72,6 +75,7 @@ object FamilyStore {
                 heartbeatMedium = p.getInt("hb_medium", 0),
                 parentGuardOn = p.getBoolean("hb_guard", true),
                 parentOwnerMode = p.getBoolean("hb_owner", false),
+                parentSmsOn = p.getBoolean("hb_sms", false),
                 events = parseEvents(p.getString("events", null)),
                 lastSentAt = p.getLong("last_sent", 0),
             )
@@ -141,6 +145,7 @@ object FamilyStore {
             heartbeatMedium = hb?.optInt("medium") ?: cur.heartbeatMedium,
             parentGuardOn = hb?.optBoolean("guardOn", true) ?: cur.parentGuardOn,
             parentOwnerMode = hb?.optBoolean("ownerMode", false) ?: cur.parentOwnerMode,
+            parentSmsOn = hb?.optBoolean("smsOn", false) ?: cur.parentSmsOn,
             events = merge(cur.events, incoming),
             lastError = null,
         )
@@ -161,6 +166,7 @@ object FamilyStore {
             heartbeatMedium = hb?.optInt("medium") ?: cur.heartbeatMedium,
             parentGuardOn = hb?.optBoolean("guardOn", true) ?: cur.parentGuardOn,
             parentOwnerMode = hb?.optBoolean("ownerMode", false) ?: cur.parentOwnerMode,
+            parentSmsOn = hb?.optBoolean("smsOn", false) ?: cur.parentSmsOn,
         )
     }
 
@@ -330,7 +336,7 @@ object FamilyStore {
     private fun merge(old: List<FamilyEvent>, incoming: List<FamilyEvent>): List<FamilyEvent> {
         val byId = LinkedHashMap<Long, FamilyEvent>()
         (old + incoming).filter { it.id > 0 }.forEach { byId[it.id] = it }
-        return byId.values.sortedBy { it.id }.takeLast(MAX_EVENTS)
+        return FamilyPolicy.capEvents(byId.values.toList(), MAX_EVENTS, MAX_SMS_EVENTS)
     }
 
     private fun save(context: Context, s: FamilyState) {
@@ -347,6 +353,7 @@ object FamilyStore {
             .putInt("hb_medium", s.heartbeatMedium)
             .putBoolean("hb_guard", s.parentGuardOn)
             .putBoolean("hb_owner", s.parentOwnerMode)
+            .putBoolean("hb_sms", s.parentSmsOn)
             .putString("events", arr.toString())
             .apply()
     }
