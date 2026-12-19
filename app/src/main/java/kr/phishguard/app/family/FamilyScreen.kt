@@ -110,8 +110,7 @@ fun FamilyScreen() {
         SectionTitle("보내는 정보")
         Text(
             "부모 폰에서 위험 중간 이상인 앱과 원격조종 앱의 이름·패키지명·위험도·근거, 그리고 3시간마다 '살아 있음' 신호만 보냅니다. " +
-                "부모 폰에서 '문자 실시간 전달'을 직접 켠 경우에만 받은 문자(보낸 번호·내용)도 보냅니다. " +
-                "연락처·통화기록·위치는 보내지 않습니다. 서버(Cloudflare)에는 연결을 끊으면 모두 지워집니다.",
+                "전화번호·연락처·통화기록·문자·위치는 보내지 않습니다. 서버(Cloudflare)에는 연결을 끊으면 모두 지워집니다.",
             style = MaterialTheme.typography.bodySmall,
         )
     }
@@ -312,7 +311,6 @@ private fun ChildLinked(s: FamilyState) {
                 Text("최근 ${ago(t, now)}: 부모 폰에서 다른 VPN 앱이 차단 VPN을 껐습니다. 전화로 확인하세요.", color = MaterialTheme.colorScheme.error)
             }
             if (s.parentOwnerMode) Text("기기 소유자 모드 켜짐: 확인 창 없이 삭제·정지할 수 있고, 부모 폰에서 이 앱을 지울 수 없습니다.")
-            Text(if (s.parentSmsOn) "문자 실시간 전달: 켜짐" else "문자 실시간 전달: 꺼짐 (부모 폰 가족 탭에서 켤 수 있음)")
             if (!s.parentGuardOn) {
                 Text(
                     "부모 폰의 실시간 설치 감지가 꺼져 있습니다. 알림이 최대 15분 늦을 수 있으니 부모 폰에서 피싱앱 검사기를 한 번 열어 달라고 하세요.",
@@ -344,11 +342,6 @@ private fun ChildLinked(s: FamilyState) {
         }
     }
     Text("위험한 앱이 보이면 부모님께 전화해 비행기 모드를 켜게 하고, 112 또는 금융감독원 1332에 신고하세요.", style = MaterialTheme.typography.bodySmall)
-
-    SectionTitle("$who 받은 문자")
-    val smsList = s.events.filter { it.type == FamilyEvent.TYPE_SMS }.sortedByDescending { it.id }.take(20)
-    if (smsList.isEmpty()) Text(if (s.parentSmsOn) "받은 문자가 아직 없습니다." else "문자 전달이 꺼져 있습니다.")
-    smsList.forEach { e -> SmsCard(e) }
 
     SectionTitle("받은 기록")
     s.events.sortedByDescending { it.id }.take(30).forEach { e ->
@@ -422,7 +415,6 @@ private fun ParentLinked(s: FamilyState) {
     s.lastError?.let { ErrorText(it) }
     BatteryOptimizationRow()
     HideNotificationsRow()
-    SmsRelayRow(who)
     OutlinedButton(enabled = !busy, onClick = {
         busy = true
         scope.launch {
@@ -437,54 +429,6 @@ private fun ParentLinked(s: FamilyState) {
     } else {
         UnlinkButton(onConfirm = { scope.launch { withContext(Dispatchers.IO) { FamilyController.unlink(context) } } })
     }
-}
-
-@Composable
-private fun SmsCard(e: FamilyEvent) {
-    val suspicious = e.data.optBoolean("suspicious")
-    val at = e.data.optLong("ts").takeIf { it > 0 } ?: e.ts
-    Card(
-        colors = CardDefaults.cardColors(
-            containerColor = if (suspicious) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceVariant,
-        ),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text((if (suspicious) "⚠ 의심 · " else "") + e.data.optString("from").ifEmpty { "번호 없음" }, fontWeight = FontWeight.Bold)
-            Text(fmt(at), style = MaterialTheme.typography.bodySmall)
-            Text(e.data.optString("body"))
-            val reasons = e.data.optJSONArray("reasons")
-            if (reasons != null) (0 until reasons.length()).forEach { Text("· ${reasons.optString(it)}", style = MaterialTheme.typography.bodySmall) }
-        }
-    }
-}
-
-/** 부모 폰: 받은 문자를 자녀 폰으로 넘기는 권한 켜기. 켜기 전에 무엇이 가는지 알린다 */
-@Composable
-private fun SmsRelayRow(who: String) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var on by remember { mutableStateOf(SmsRelay.enabled(context)) }
-    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current
-    LaunchedEffect(lifecycle) {
-        lifecycle.lifecycle.currentStateFlow.collect { on = SmsRelay.enabled(context) }
-    }
-    var denied by remember { mutableStateOf(false) }
-    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        on = granted
-        denied = !granted
-        // 자녀 화면의 '켜짐/꺼짐' 표시를 바로 바꾼다
-        scope.launch { withContext(Dispatchers.IO) { FamilyReporter.sync(context) } }
-    }
-    SectionTitle("문자 실시간 전달")
-    Text(
-        "이 폰이 받는 문자(보낸 번호와 내용, 인증번호 포함)를 ${who}에게 바로 보냅니다. 사기 문자나 인증번호 요구를 ${who}가 바로 볼 수 있습니다. " +
-            "끄려면 설정 → 애플리케이션 → 이 앱 → 권한 → SMS에서 거부하세요.",
-        style = MaterialTheme.typography.bodySmall,
-    )
-    Text(if (on) "지금: 켜짐" else "지금: 꺼짐", fontWeight = FontWeight.Bold)
-    if (!on) OutlinedButton(onClick = { launcher.launch(android.Manifest.permission.RECEIVE_SMS) }) { Text("문자 전달 켜기") }
-    if (!on && denied) ErrorText("허용 창이 뜨지 않으면 설정 → 애플리케이션 → 피싱앱 검사기 → 권한 → SMS에서 허용하세요. '제한된 설정'이라고 나오면 앱 정보 화면 오른쪽 위 ⋮ → '제한된 설정 허용'을 먼저 누르세요.")
 }
 
 /** 부모 폰(기기 소유자 모드): 연결 끊기는 자녀 승인이 있어야 한다. 요청을 보내고 승인을 기다린다 */

@@ -21,17 +21,12 @@ object FamilyNotify {
     private const val TAG = "PG-FamilyNotify"
     const val CHANNEL_ALERT = "family_alert"
     const val CHANNEL_SERVICE = "family_service"
-    /** 의심 표시 없는 일반 문자 (위험 알림 채널과 분리 — 문자 알림만 꺼도 위험 앱 알림은 남는다) */
-    const val CHANNEL_SMS = "family_sms"
     const val TAB_FAMILY = "family"
 
     fun ensureChannels(context: Context) {
         val nm = context.getSystemService(NotificationManager::class.java)
         if (nm.getNotificationChannel(CHANNEL_ALERT) == null) {
             nm.createNotificationChannel(NotificationChannel(CHANNEL_ALERT, "가족 폰 위험 알림", NotificationManager.IMPORTANCE_HIGH))
-        }
-        if (nm.getNotificationChannel(CHANNEL_SMS) == null) {
-            nm.createNotificationChannel(NotificationChannel(CHANNEL_SMS, "가족 폰 받은 문자", NotificationManager.IMPORTANCE_DEFAULT))
         }
         if (nm.getNotificationChannel(CHANNEL_SERVICE) == null) {
             nm.createNotificationChannel(NotificationChannel(CHANNEL_SERVICE, "가족 연결 상태", NotificationManager.IMPORTANCE_LOW))
@@ -63,7 +58,6 @@ object FamilyNotify {
     /** 자녀 폰: 받은 사건을 알림으로 */
     fun showEvent(context: Context, e: FamilyEvent, parentName: String?) {
         val who = parentName ?: "가족 폰"
-        var channel = CHANNEL_ALERT
         val (title, text) = when (e.type) {
             FamilyEvent.TYPE_ALERT -> {
                 val app = e.apps.firstOrNull() ?: return
@@ -116,15 +110,6 @@ object FamilyNotify {
             }
             FamilyEvent.TYPE_VPN_REVOKED ->
                 "⚠ $who: 다른 VPN이 차단을 껐습니다" to "부모 폰에서 다른 VPN 앱이 켜져 피싱앱 검사기의 차단 VPN이 꺼졌습니다. 사기범이 원격으로 켰을 수 있으니 전화로 확인하세요."
-            FamilyEvent.TYPE_SMS -> {
-                val from = e.data.optString("from").ifEmpty { "번호 없음" }
-                val reasons = e.data.optJSONArray("reasons")
-                val why = if (reasons != null && reasons.length() > 0) "\n(" + (0 until reasons.length()).joinToString(" · ") { reasons.optString(it) } + ")" else ""
-                val suspicious = e.data.optBoolean("suspicious")
-                if (!suspicious) channel = CHANNEL_SMS
-                val head = if (suspicious) "⚠ $who 의심 문자: $from" else "$who 문자: $from"
-                head to e.data.optString("body") + why
-            }
             FamilyEvent.TYPE_OWNER_RELEASE_REQUEST ->
                 "$who: 관리 모드 해제 요청" to "부모 폰에서 기기 소유자 모드를 풀어 달라고 합니다. 부모님이 직접 요청한 게 맞는지 전화로 확인한 뒤 가족 탭에서 승인하세요."
             FamilyEvent.TYPE_UNLINKED -> {
@@ -133,10 +118,10 @@ object FamilyNotify {
             }
             else -> return
         }
-        post(context, (e.id % Int.MAX_VALUE).toInt() + 4000, title, text, channel = channel)
+        post(context, (e.id % Int.MAX_VALUE).toInt() + 4000, title, text)
     }
 
-    fun post(context: Context, id: Int, title: String, text: String, tab: String = TAB_FAMILY, channel: String = CHANNEL_ALERT) {
+    fun post(context: Context, id: Int, title: String, text: String, tab: String = TAB_FAMILY) {
         if (QuietMode.isQuiet(context)) {
             Log.i(TAG, "부모 폰 조용 모드: 알림 생략 ($title)")
             return
@@ -146,8 +131,7 @@ object FamilyNotify {
             return
         }
         ensureChannels(context)
-        val alert = channel == CHANNEL_ALERT
-        val n = NotificationCompat.Builder(context, channel)
+        val n = NotificationCompat.Builder(context, CHANNEL_ALERT)
             .setSmallIcon(android.R.drawable.ic_dialog_alert)
             .setContentTitle(title)
             .setContentText(text)
@@ -155,8 +139,8 @@ object FamilyNotify {
             .setContentIntent(openFamilyIntent(context, tab))
             .setAutoCancel(true)
             .setOnlyAlertOnce(true)
-            .setPriority(if (alert) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT)
-            .setCategory(if (alert) NotificationCompat.CATEGORY_ALARM else NotificationCompat.CATEGORY_MESSAGE)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_ALARM)
             .build()
         NotificationManagerCompat.from(context).notify(id, n)
     }

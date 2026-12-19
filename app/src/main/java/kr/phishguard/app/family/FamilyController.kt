@@ -37,8 +37,6 @@ object FamilyController {
     fun joinAsParent(context: Context, pin: String, deviceName: String) {
         val r = FamilyApi.join(pin, deviceName)
         FamilyStore.startParent(context, r.token, r.childName)
-        // 이전 연결에서 남은 문자가 새 상대에게 가지 않게
-        SmsRelay.clear(context)
         ensureServices(context)
         try {
             if (ScanRepository.apps.value.isEmpty()) ScanRepository.scan(context)
@@ -154,7 +152,6 @@ object FamilyController {
         OwnerMode.release(context)
         stopServices(context)
         FamilyStore.clear(context)
-        SmsRelay.clear(context)
         if (token != null) {
             try {
                 FamilyApi.unlink(token)
@@ -173,7 +170,6 @@ object FamilyController {
         OwnerMode.release(context)
         stopServices(context)
         FamilyStore.clear(context)
-        SmsRelay.clear(context)
     }
 
     /**

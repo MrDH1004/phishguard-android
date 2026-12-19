@@ -341,11 +341,7 @@ class ParentGuardService : Service() {
                     FamilyController.onRemoteUnlinked(applicationContext)
                 },
             ).also { it.start() }
-            netCallback = registerNetworkKick {
-                socket?.kick()
-                // 인터넷이 끊긴 동안 받은 문자를 바로 보낸다 (3시간 주기 동기화를 기다리지 않게)
-                scope.launch { FamilyReporter.flushSms(applicationContext) }
-            }
+            netCallback = registerNetworkKick { socket?.kick() }
         }
         if (jobs.isEmpty()) {
             jobs = listOf(

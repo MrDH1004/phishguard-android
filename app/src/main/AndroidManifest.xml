@@ -15,10 +15,6 @@
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <!-- 가족 연결: 자녀가 고른 1시간 잠금 화면 (사용자가 설정에서 직접 허용) -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
-    <!-- 가족 연결: 부모 폰이 받은 문자를 자녀 폰에 실시간 전달 (부모 폰에서 직접 허용해야 동작) -->
-    <uses-permission android:name="android.permission.RECEIVE_SMS" />
-    <!-- 문자 권한이 전화 기능을 필수로 만들지 않게 (태블릿 등에도 설치 가능) -->
-    <uses-feature android:name="android.hardware.telephony" android:required="false" />
     <!-- 부팅 후 감시 작업 재예약 / 차단 복구 -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- 삭제 요청 / 업데이트 설치 -->
@@ -110,16 +106,6 @@
                 android:resource="@xml/device_admin" />
             <intent-filter>
                 <action android:name="android.app.action.DEVICE_ADMIN_ENABLED" />
-            </intent-filter>
-        </receiver>
-
-        <!-- 문자 수신: BROADCAST_SMS 권한으로 시스템만 보낼 수 있다 -->
-        <receiver
-            android:name=".family.SmsRelayReceiver"
-            android:exported="true"
-            android:permission="android.permission.BROADCAST_SMS">
-            <intent-filter>
-                <action android:name="android.provider.Telephony.SMS_RECEIVED" />
             </intent-filter>
         </receiver>
 
